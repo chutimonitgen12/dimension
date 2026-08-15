@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Dimension">
-    <title>Pro Dimension App (Mobile Multi-Touch)</title>
+    <title>Pro Dimension App (Fixed Zoom Bug)</title>
     <script src="https://unpkg.com/konva@9/konva.min.js"></script>
     <style>
         :root {
@@ -110,7 +110,6 @@
             
             <div class="divider"></div>
             
-            <!-- ยังคงปุ่ม Pan ไว้เผื่อคนอยากใช้ 1 นิ้วเลื่อน -->
             <button id="btnPan" class="active-btn">✋ เลื่อน</button>
             <button id="btnAdjust">👆 ปรับแก้</button>
             
@@ -146,7 +145,7 @@
 
     <div class="info-bar">
         <span id="scaleInfo">สเกล: 1 m = 100.0 px</span>
-        <span class="hint">💡 <b>ใช้ 2 นิ้ว</b> ถ่างเพื่อซูม และลากเพื่อเลื่อนกระดานได้ตลอดเวลา!</span>
+        <span class="hint">💡 <b>ใช้ 2 นิ้ว</b> ถ่างซูมได้ตลอดเวลา ระบบจะสลับโหมดให้อัตโนมัติ</span>
     </div>
 
     <div id="container"></div>
@@ -188,8 +187,11 @@
         let areaPoints = [];
         let currentPoly, currentAreaText;
         let currentEdgeTexts = [];
-
         let currentRect;
+
+        // 🌟 🌟 🌟 ตัวแปรดักจับและยกเลิก Multi-Touch 🌟 🌟 🌟
+        let isMultiTouching = false;
+        let multiTouchTimeout = null;
 
         const btnPan = document.getElementById('btnPan');
         const btnAdjust = document.getElementById('btnAdjust');
@@ -312,58 +314,41 @@
             stage.batchDraw();
         });
 
-        // 🌟 🌟 🌟 ระบบมัลติทัช 2 นิ้ว (ซูม + เลื่อน) 🌟 🌟 🌟
-        function getDistance(p1, p2) {
-            return Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2));
-        }
-        function getCenter(p1, p2) {
-            return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-        }
+        // 🌟 ซูมด้วย 2 นิ้ว
+        function getDistance(p1, p2) { return Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2)); }
+        function getCenter(p1, p2) { return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }; }
         let lastCenter = null;
         let lastDist = 0;
 
         stage.on('touchmove', function (e) {
             e.evt.preventDefault();
-            var touch1 = e.evt.touches[0];
-            var touch2 = e.evt.touches[1];
+            var touch1 = e.evt.touches ? e.evt.touches[0] : null;
+            var touch2 = e.evt.touches ? e.evt.touches[1] : null;
 
-            // ถ้ามี 2 นิ้วแตะหน้าจอพร้อมกัน
             if (touch1 && touch2) {
                 if (stage.isDragging()) { stage.stopDrag(); }
 
                 var p1 = { x: touch1.clientX, y: touch1.clientY };
                 var p2 = { x: touch2.clientX, y: touch2.clientY };
 
-                if (!lastCenter) {
-                    lastCenter = getCenter(p1, p2);
-                    return;
-                }
+                if (!lastCenter) { lastCenter = getCenter(p1, p2); return; }
                 var newCenter = getCenter(p1, p2);
                 var dist = getDistance(p1, p2);
 
                 if (!lastDist) { lastDist = dist; }
 
-                var pointTo = {
-                    x: (newCenter.x - stage.x()) / stage.scaleX(),
-                    y: (newCenter.y - stage.y()) / stage.scaleX(),
-                };
-
+                var pointTo = { x: (newCenter.x - stage.x()) / stage.scaleX(), y: (newCenter.y - stage.y()) / stage.scaleX() };
                 var scale = stage.scaleX() * (dist / lastDist);
                 stage.scaleX(scale); stage.scaleY(scale);
 
                 var dx = newCenter.x - lastCenter.x;
                 var dy = newCenter.y - lastCenter.y;
-
-                var newPos = {
-                    x: newCenter.x - pointTo.x * scale + dx,
-                    y: newCenter.y - pointTo.y * scale + dy,
-                };
+                var newPos = { x: newCenter.x - pointTo.x * scale + dx, y: newCenter.y - pointTo.y * scale + dy };
 
                 stage.position(newPos);
                 stage.batchDraw();
 
-                lastDist = dist;
-                lastCenter = newCenter;
+                lastDist = dist; lastCenter = newCenter;
             }
         });
 
@@ -371,7 +356,6 @@
             lastDist = 0;
             lastCenter = null;
         });
-        // ----------------------------------------------------
 
         function updateMode(newMode) {
             if (isDrawingArea && newMode !== 'area') {
@@ -495,9 +479,40 @@
             if (e.target === stage && mode === 'adjust') { tr.nodes([]); layer.draw(); }
         });
 
+        // 🌟 ดักจับอีเวนต์เพื่อป้องกันการวาดเส้นหลอนตอนซูมเสร็จ
         stage.on('mousedown touchstart', function(e) {
-            // 🌟 ป้องกันไม่ให้วาดเส้นซ้อนเวลาใช้ 2 นิ้วซูม/เลื่อนกระดาน
-            if (e.evt && e.evt.touches && e.evt.touches.length > 1) return;
+            // ถ้านิ้วแตะจอมากกว่า 1 นิ้ว ให้เข้าสู่โหมด Cooldown ทันที
+            if (e.evt && e.evt.touches && e.evt.touches.length > 1) {
+                isMultiTouching = true;
+                clearTimeout(multiTouchTimeout); // รีเซ็ตเวลาหน่วง
+                
+                // 🌟 ถ้านิ้วแรกดันเผลอวาดเส้นค้างไว้ ให้สั่ง "ลบทิ้ง" ทันที
+                if (isDrawing) {
+                    isDrawing = false;
+                    if (mode === 'rect' || mode === 'draw' || mode === 'calibrate') {
+                        if (currentGroup) currentGroup.destroy();
+                        if (currentExt1) currentExt1.destroy();
+                        if (currentExt2) currentExt2.destroy();
+                        layer.draw();
+                    }
+                }
+                
+                // ถ้านิ้วแรกดันเผลอจุดพื้นที่ ให้ลบจุดสุดท้ายออก
+                if (mode === 'area' && isDrawingArea && areaPoints.length > 4) {
+                    areaPoints.splice(-2, 2);
+                    currentPoly.points(areaPoints);
+                    layer.draw();
+                } else if (mode === 'area' && isDrawingArea && areaPoints.length <= 4) {
+                    // เพิ่งจุดแรกแล้วซูมเลย ให้ทำลายทิ้งไปเลย
+                    isDrawingArea = false;
+                    if (currentGroup) currentGroup.destroy();
+                    layer.draw();
+                }
+                return;
+            }
+
+            // ถ้าเพิ่งซูมเสร็จและยังอยู่ในระยะเวลาหน่วง (Cooldown) ไม่ต้องทำอะไร
+            if (isMultiTouching) return; 
 
             if (mode === 'pan' || mode === 'erase' || mode === 'adjust') return; 
             if (e.target.getClassName() === 'Text' && !isDrawingArea) return; 
@@ -707,8 +722,8 @@
         });
 
         stage.on('mousemove touchmove', function(e) {
-            // 🌟 ป้องกันไม่ให้ทำงานซ้อนกับมัลติทัช
-            if (e.evt && e.evt.touches && e.evt.touches.length > 1) return;
+            // ถ้ายกเลิก/หน่วงเวลาจากการใช้ 2 นิ้วอยู่ ให้ตัดคำสั่งการลากทิ้ง
+            if (isMultiTouching || (e.evt && e.evt.touches && e.evt.touches.length > 1)) return;
 
             const s = parseFloat(sizeSlider.value); 
             const textStrokeColor = '#1c1c1e';
@@ -836,7 +851,17 @@
             layer.batchDraw();
         });
 
-        stage.on('mouseup touchend', function() {
+        // 🌟 จบการทำงาน (ตั้งเวลาเคลียร์สถานะ Cooldown ให้มั่นใจว่าไม่เผลอวาด)
+        stage.on('mouseup touchend', function(e) {
+            // ถ้ากำลังซูม 2 นิ้ว ให้เริ่มนับเวลาตั้ง Cooldown ป้องกันการลากเส้น
+            if (isMultiTouching) {
+                if (!e.evt || !e.evt.touches || e.evt.touches.length === 0) {
+                    multiTouchTimeout = setTimeout(() => { isMultiTouching = false; }, 250); 
+                }
+                isDrawing = false;
+                return;
+            }
+
             if (!isDrawing) return;
             isDrawing = false;
 
