@@ -6,20 +6,19 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Dimension">
-    <title>Pro Dimension App (Dark Theme)</title>
+    <title>Pro Dimension App (Mobile Multi-Touch)</title>
     <script src="https://unpkg.com/konva@9/konva.min.js"></script>
     <style>
-        /* 🌟 เปลี่ยนชุดสีเป็น Dark Mode */
         :root {
-            --primary: #0a84ff; /* ฟ้าสว่างขึ้น */
-            --danger: #ff453a;  /* แดงสว่างขึ้น */
-            --success: #32d74b; /* เขียวสว่างขึ้น */
-            --warning: #ffd60a; /* เหลืองสว่างขึ้น */
+            --primary: #0a84ff; 
+            --danger: #ff453a;  
+            --success: #32d74b; 
+            --warning: #ffd60a; 
             --info: #5e5ce6;
-            --text-main: #ffffff; /* สีตัวอักษรหลัก */
-            --bg: #000000; /* พื้นหลังแอป */
-            --toolbar-bg: #1c1c1e; /* พื้นหลังแถบเครื่องมือ */
-            --btn-bg: #2c2c2e; /* พื้นหลังปุ่มปกติ */
+            --text-main: #ffffff; 
+            --bg: #000000; 
+            --toolbar-bg: #1c1c1e; 
+            --btn-bg: #2c2c2e; 
             --border-color: #38383a;
         }
         
@@ -62,7 +61,7 @@
 
         .active-btn { background-color: var(--primary); color: white; }
         .btn-erase.active-btn { background-color: var(--danger); color: white; }
-        .btn-snap.active-btn { background-color: var(--warning); color: #000; } /* ตัวหนังสือดำบนปุ่มเหลืองให้ดูชัด */
+        .btn-snap.active-btn { background-color: var(--warning); color: #000; } 
         
         .btn-export { background-color: var(--success); color: #000; }
         .btn-calibrate { background-color: #48484a; color: white; }
@@ -89,7 +88,6 @@
         #scaleInfo { color: var(--success); font-weight: bold; margin-right: 15px; }
         .hint { color: #a1a1aa; }
 
-        /* 🌟 ปรับสีพื้นหลังกระดานให้เข้ากับธีมมืด */
         #container { 
             flex: 1 1 auto; 
             width: 100%; height: 100%; 
@@ -112,6 +110,7 @@
             
             <div class="divider"></div>
             
+            <!-- ยังคงปุ่ม Pan ไว้เผื่อคนอยากใช้ 1 นิ้วเลื่อน -->
             <button id="btnPan" class="active-btn">✋ เลื่อน</button>
             <button id="btnAdjust">👆 ปรับแก้</button>
             
@@ -147,7 +146,7 @@
 
     <div class="info-bar">
         <span id="scaleInfo">สเกล: 1 m = 100.0 px</span>
-        <span class="hint">💡 ดับเบิลคลิกที่ตัวเลขเพื่อแก้ระยะ | ดับเบิลคลิกพื้นที่อิสระเพื่อปิดวง</span>
+        <span class="hint">💡 <b>ใช้ 2 นิ้ว</b> ถ่างเพื่อซูม และลากเพื่อเลื่อนกระดานได้ตลอดเวลา!</span>
     </div>
 
     <div id="container"></div>
@@ -313,6 +312,67 @@
             stage.batchDraw();
         });
 
+        // 🌟 🌟 🌟 ระบบมัลติทัช 2 นิ้ว (ซูม + เลื่อน) 🌟 🌟 🌟
+        function getDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p2.x - p1.x, 2) + Math.pow(p2.y - p1.y, 2));
+        }
+        function getCenter(p1, p2) {
+            return { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+        }
+        let lastCenter = null;
+        let lastDist = 0;
+
+        stage.on('touchmove', function (e) {
+            e.evt.preventDefault();
+            var touch1 = e.evt.touches[0];
+            var touch2 = e.evt.touches[1];
+
+            // ถ้ามี 2 นิ้วแตะหน้าจอพร้อมกัน
+            if (touch1 && touch2) {
+                if (stage.isDragging()) { stage.stopDrag(); }
+
+                var p1 = { x: touch1.clientX, y: touch1.clientY };
+                var p2 = { x: touch2.clientX, y: touch2.clientY };
+
+                if (!lastCenter) {
+                    lastCenter = getCenter(p1, p2);
+                    return;
+                }
+                var newCenter = getCenter(p1, p2);
+                var dist = getDistance(p1, p2);
+
+                if (!lastDist) { lastDist = dist; }
+
+                var pointTo = {
+                    x: (newCenter.x - stage.x()) / stage.scaleX(),
+                    y: (newCenter.y - stage.y()) / stage.scaleX(),
+                };
+
+                var scale = stage.scaleX() * (dist / lastDist);
+                stage.scaleX(scale); stage.scaleY(scale);
+
+                var dx = newCenter.x - lastCenter.x;
+                var dy = newCenter.y - lastCenter.y;
+
+                var newPos = {
+                    x: newCenter.x - pointTo.x * scale + dx,
+                    y: newCenter.y - pointTo.y * scale + dy,
+                };
+
+                stage.position(newPos);
+                stage.batchDraw();
+
+                lastDist = dist;
+                lastCenter = newCenter;
+            }
+        });
+
+        stage.on('touchend', function (e) {
+            lastDist = 0;
+            lastCenter = null;
+        });
+        // ----------------------------------------------------
+
         function updateMode(newMode) {
             if (isDrawingArea && newMode !== 'area') {
                 isDrawingArea = false;
@@ -436,17 +496,18 @@
         });
 
         stage.on('mousedown touchstart', function(e) {
+            // 🌟 ป้องกันไม่ให้วาดเส้นซ้อนเวลาใช้ 2 นิ้วซูม/เลื่อนกระดาน
+            if (e.evt && e.evt.touches && e.evt.touches.length > 1) return;
+
             if (mode === 'pan' || mode === 'erase' || mode === 'adjust') return; 
             if (e.target.getClassName() === 'Text' && !isDrawingArea) return; 
 
             const s = parseFloat(sizeSlider.value);
             const selColor = colorPicker.value;
-            
-            startPos = getSnappedPos(getRelativePointerPos());
-
-            // 🌟 เปลี่ยนสีตัวอักษรในกล่องและพื้นที่เป็นสีขาว เพื่อให้เห็นชัดใน Dark mode
             const textFillColor = '#ffffff';
             const textStrokeColor = '#1c1c1e';
+            
+            startPos = getSnappedPos(getRelativePointerPos());
 
             if (mode === 'rect') {
                 isDrawing = true;
@@ -646,6 +707,9 @@
         });
 
         stage.on('mousemove touchmove', function(e) {
+            // 🌟 ป้องกันไม่ให้ทำงานซ้อนกับมัลติทัช
+            if (e.evt && e.evt.touches && e.evt.touches.length > 1) return;
+
             const s = parseFloat(sizeSlider.value); 
             const textStrokeColor = '#1c1c1e';
             
